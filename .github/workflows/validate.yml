@@ -1,0 +1,23 @@
+name: validate
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pyyaml
+      - run: make validate
+      # Every overlay must render. ARCANE_ENCRYPTION_KEY is the only var compose
+      # refuses to default, so a throwaway key stands in for the real one.
+      - name: docker compose config
+        run: |
+          cp .env.example .env
+          sed -i "s/^ARCANE_ENCRYPTION_KEY=.*/ARCANE_ENCRYPTION_KEY=$(openssl rand -hex 32)/" .env
+          for overlay in "" "-f docker-compose.coroot.yml" "-f docker-compose.demo.yml" \
+                         "-f docker-compose.coroot.yml -f docker-compose.proxy.yml"; do
+            docker compose -f docker-compose.yml $overlay config -q
+          done
