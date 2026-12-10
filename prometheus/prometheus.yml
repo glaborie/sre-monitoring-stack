@@ -1,0 +1,166 @@
+# =============================================================================
+# Prometheus - scrape configuration
+# Ports are bound to 127.0.0.1 in docker-compose.yml; scraping happens over
+# the internal `sre-monitoring` network.
+# =============================================================================
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    stack: sre-monitoring-stack
+
+rule_files:
+  - rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # ------------------------------------------------------------- self-monitoring
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:9090"]}]
+
+  - job_name: node-exporter
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels: {host: docker-host}
+
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+        labels: {host: docker-host}
+
+  - job_name: docker-events
+    static_configs: [{targets: ["docker-events-exporter:9134"]}]
+
+  - job_name: alertmanager
+    static_configs: [{targets: ["alertmanager:9093"]}]
+
+  - job_name: loki
+    static_configs: [{targets: ["loki:3100"]}]
+
+  - job_name: grafana
+    static_configs: [{targets: ["grafana:3000"]}]
+
+  - job_name: alloy
+    static_configs: [{targets: ["alloy:12345"]}]
+
+  # ------------------------------------------- YOUR containers, opt-in by label --
+  # Add to any container in docker-compose:
+  #   labels:
+  #     monitor.scrape: "true"
+  #     monitor.port: "8080"        # port that serves /metrics
+  #     monitor.service: "checkout" # logical service name -> used by SLO rules
+  #     monitor.env: "prod"
+  - job_name: docker-containers
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 15s
+    relabel_configs:
+      - source_labels: [__meta_docker_container_label_monitor_scrape]
+        regex: "true"
+        action: keep
+      - source_labels: [__meta_docker_container_label_monitor_port]
+        regex: ".+"
+        action: keep
+      - source_labels: [__meta_docker_container_network_ip, __meta_docker_container_label_monitor_port]
+        separator: ":"
+        target_label: __address__
+      - source_labels: [__meta_docker_container_name]
+        regex: "/(.*)"
+        target_label: container
+      - source_labels: [__meta_docker_container_label_monitor_service]
+        target_label: service
+      - source_labels: [__meta_docker_container_label_monitor_env]
+        target_label: env
+      - source_labels: [__meta_docker_container_network_name]
+        target_label: docker_network
+
+  # --------------------------------------------------------- synthetic probes --
+  # Internal reachability of the monitoring stack itself (validates the
+  # docker DNS + bridge network path, not just localhost).
+  - job_name: blackbox-internal
+    metrics_path: /probe
+    params: {module: [http_2xx]}
+    static_configs:
+      - targets:
+          - http://grafana:3000/api/health
+          - http://loki:3100/ready
+          - http://prometheus:9090/-/healthy
+          - http://alertmanager:9093/-/healthy
+          - http://cadvisor:8080/healthz
+          - http://node-exporter:9100/metrics
+        labels: {probe_scope: monitoring-stack}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # Docker's embedded DNS (127.0.0.11) resolving a service name.
+  # Catches "container healthy but name resolution broken".
+  - job_name: blackbox-dns-internal
+    metrics_path: /probe
+    params: {module: [dns_internal]}
+    static_configs:
+      - targets: ["127.0.0.11:53"]
+        labels: {probe_scope: docker-dns}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # Egress DNS - catches resolver/firewall changes upstream.
+  - job_name: blackbox-dns-egress
+    metrics_path: /probe
+    params: {module: [dns_egress]}
+    static_configs:
+      - targets: ["1.1.1.1:53"]
+        labels: {probe_scope: egress}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # Egress ICMP - catches route/NAT/MTU failures to the outside world.
+  # Remove these two egress jobs if the host has no internet access.
+  - job_name: blackbox-icmp-egress
+    metrics_path: /probe
+    params: {module: [icmp]}
+    static_configs:
+      - targets: ["1.1.1.1"]
+        labels: {probe_scope: egress}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # Demo dependency probes (file_sd: edit or empty prometheus/file_sd/
+  # demo-probes.json when you remove the demo overlay - or `make demo-off`).
+  - job_name: blackbox-demo-probes
+    metrics_path: /probe
+    params: {module: [http_2xx]}
+    file_sd_configs:
+      - files: [file_sd/*.json]
+        refresh_interval: 30s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

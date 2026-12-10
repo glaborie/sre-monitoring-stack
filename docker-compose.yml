@@ -1,0 +1,286 @@
+name: sre-monitoring-stack
+
+# =============================================================================
+# Core monitoring stack: metrics, alerting, logs, synthetic probes.
+#   - docker-compose.coroot.yml  (eBPF deep network visibility, from upstream)
+#   - docker-compose.demo.yml    (demo app + flaky dependency)
+# are merged in via COMPOSE_FILE in .env
+# =============================================================================
+
+x-default-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+x-no-priv: &no-new-privileges
+  security_opt:
+    - no-new-privileges:true
+
+networks:
+  monitoring:
+    name: sre-monitoring
+
+volumes:
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:
+  loki_data:
+  alloy_data:
+  portainer_data:
+  arcane_data:
+
+services:
+  # ---------------------------------------------------------------- metrics --
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: prometheus
+    restart: unless-stopped
+    <<: *no-new-privileges
+    user: root                      # docker_sd reads /var/run/docker.sock
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-lifecycle       # `make reload`
+      - --web.enable-admin-api
+      - --web.external-url=http://localhost:9090/
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - prometheus_data:/prometheus
+    networks: [monitoring]
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.0
+    container_name: alertmanager
+    restart: unless-stopped
+    <<: *no-new-privileges
+    # Renders alertmanager.yml from the template with values from .env
+    # (render.sh escapes &,|,\ so webhook URLs and passwords are safe).
+    entrypoint: ["/bin/sh", "/etc/alertmanager/render.sh"]
+    environment:
+      SLACK_WEBHOOK_URL_PAGE: ${SLACK_WEBHOOK_URL_PAGE:-}
+      SLACK_WEBHOOK_URL_WARN: ${SLACK_WEBHOOK_URL_WARN:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      ALERT_EMAIL_PAGE: ${ALERT_EMAIL_PAGE:-}
+      ALERT_EMAIL_WARN: ${ALERT_EMAIL_WARN:-}
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./prometheus/alertmanager:/etc/alertmanager:ro
+      - alertmanager_data:/alertmanager
+    networks: [monitoring]
+    logging: *default-logging
+
+  # -------------------------------------------------------------- dashboards --
+  grafana:
+    image: grafana/grafana:13.2.6
+    container_name: grafana
+    restart: unless-stopped
+    <<: *no-new-privileges
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_SERVER_ROOT_URL: ${GF_SERVER_ROOT_URL:-http://localhost:3000/}
+      TZ: ${TZ:-UTC}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards-local:ro
+      - ./grafana/dashboards-community:/var/lib/grafana/dashboards-community:ro
+      - grafana_data:/var/lib/grafana
+    networks: [monitoring]
+    logging: *default-logging
+    depends_on:
+      - prometheus
+      - loki
+      - alertmanager
+
+  # -------------------------------------------------------------------- logs --
+  loki:
+    image: grafana/loki:3.6.22
+    container_name: loki
+    restart: unless-stopped
+    <<: *no-new-privileges
+    command: -config.file=/etc/loki/loki.yml
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ./loki:/etc/loki:ro
+      - loki_data:/loki
+    networks: [monitoring]
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3100/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Grafana Alloy: tails every container's stdout/stderr into Loki.
+  # (Promtail's successor - https://grafana.com/docs/alloy/latest/)
+  alloy:
+    image: grafana/alloy:v1.22.0
+    container_name: alloy
+    restart: unless-stopped
+    user: root                      # docker socket access
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    ports:
+      - "127.0.0.1:12345:12345"     # alloy UI + /metrics
+    volumes:
+      - ./alloy:/etc/alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/var/lib/alloy/data
+    networks: [monitoring]
+    logging: *default-logging
+    depends_on:
+      - loki
+
+  # ------------------------------------------------- host / container metrics --
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: node-exporter
+    restart: unless-stopped
+    <<: *no-new-privileges
+    pid: "host"                     # host netstat / conntrack / retransmit stats
+    # 1.13+ resolves /proc/self, which breaks when host /proc is remounted at
+    # /host/proc: with pid=host the container's /proc already is the host's.
+    command:
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+    ports:
+      - "127.0.0.1:9100:9100"
+    volumes:
+      - /:/rootfs:ro
+      - /sys:/host/sys:ro
+    networks: [monitoring]
+    logging: *default-logging
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    container_name: cadvisor
+    restart: unless-stopped
+    privileged: true                # reads cgroups + docker internals (dockprom pattern)
+    devices:
+      - /dev/kmsg
+    command:
+      - --housekeeping_interval=15s
+      - --docker_only=true
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks: [monitoring]
+    logging: *default-logging
+
+  # -------------------------------------------------------- synthetic probes --
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.29.1
+    container_name: blackbox-exporter
+    restart: unless-stopped
+    <<: *no-new-privileges
+    cap_add:
+      - NET_RAW                     # ICMP probes
+    command: --config.file=/etc/blackbox_exporter/blackbox.yml
+    ports:
+      - "127.0.0.1:9115:9115"
+    volumes:
+      - ./prometheus/blackbox:/etc/blackbox_exporter:ro
+    networks: [monitoring]
+    logging: *default-logging
+
+  # Converts the Docker event stream (health_status, die, oom, restart, ...)
+  # into Prometheus metrics (alertable) AND Loki log lines (searchable).
+  docker-events-exporter:
+    build: ./events-exporter
+    image: sre-docker-events-exporter:local
+    container_name: docker-events-exporter
+    restart: unless-stopped
+    <<: *no-new-privileges
+    environment:
+      LOKI_URL: http://loki:3100/loki/api/v1/push
+      METRICS_PORT: "9134"
+    ports:
+      - "127.0.0.1:9134:9134"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [monitoring]
+    logging: *default-logging
+    depends_on:
+      - loki
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:9134/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # ------------------------------------------------- container management UIs --
+  # Both need the Docker socket, so they can do anything root can do on the
+  # host. Keep them behind a reverse proxy + auth before exposing publicly.
+  portainer:
+    image: portainer/portainer-ce:2.45.4
+    container_name: portainer
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9443:9443"         # direct access for debugging; the proxy is the front door
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    networks: [monitoring]
+    logging: *default-logging
+
+  # Arcane: second manager UI (ghcr.io/getarcaneapp/arcane). Initial admin
+  # password is written to data/initial-admin-password inside the volume:
+  #   docker compose cp arcane:/app/data/initial-admin-password .
+  arcane:
+    image: ghcr.io/getarcaneapp/manager:v3.1.1
+    container_name: arcane
+    restart: unless-stopped
+    environment:
+      ARCANE_APP_URL: ${ARCANE_APP_URL:-http://localhost:3552}
+      # Encrypted with this key at rest - changing it loses stored secrets.
+      ARCANE_ENCRYPTION_KEY: ${ARCANE_ENCRYPTION_KEY:?generate with `openssl rand -hex 32` and set it in .env}
+      ARCANE_ANALYTICS_ENABLED: "false"
+      # Master switch for `arcane admin reset-password` (and reset-mfa below).
+      # Enable only while recovering a locked-out admin, then set it false.
+      ARCANE_ALLOW_CLI_PASSWORD_RESET: ${ARCANE_ALLOW_CLI_PASSWORD_RESET:-false}
+      TZ: ${TZ:-UTC}
+    ports:
+      - "127.0.0.1:3552:3552"         # direct access for debugging; the proxy is the front door
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - arcane_data:/app/data
+    cgroup: host
+    networks: [monitoring]
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "./arcane", "health", "--timeout", "2s"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s

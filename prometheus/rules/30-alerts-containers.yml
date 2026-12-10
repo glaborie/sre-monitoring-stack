@@ -1,0 +1,57 @@
+# =============================================================================
+# Container-level alerts.
+# ContainerUnhealthy uses the docker-events-exporter gauge fed by the Docker
+# event stream (health_status events), NOT the static docker inspect state.
+# =============================================================================
+groups:
+  - name: containers
+    interval: 30s
+    rules:
+      - alert: ContainerUnhealthy
+        expr: container_health_state{state="unhealthy"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Container {{ $labels.container }} reports unhealthy"
+          description: "Docker emitted 'health_status: unhealthy' for {{ $labels.container }} and it stayed unhealthy for 2m. Note: a healthy Docker status does NOT mean the network path works - cross-check the synthetic probe and SLO dashboards."
+          runbook: runbooks/container-unhealthy.md
+
+      - alert: ContainerHealthFlapping
+        expr: 'increase(docker_events_total{action="health_status: unhealthy"}[15m]) > 3'
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.container }} is flapping ({{ $value }} unhealthy transitions in 15m)"
+          description: "Healthcheck passes and fails repeatedly. Classic symptom of an intermittent dependency, a too-tight healthcheck timeout, or restart storms caused by wiring egress checks into liveness."
+          runbook: runbooks/container-unhealthy.md
+
+      - alert: ContainerRestartLoop
+        expr: changes(container_start_time_seconds{name!=""}[15m]) > 3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} restarted {{ $value }} times in 15m"
+          description: "Restart loop detected via cAdvisor. Check OOM alerts and the container's log stream in Grafana (Logs panel) before restarting anything yourself."
+          runbook: runbooks/container-restart-loop.md
+
+      - alert: ContainerOomKilled
+        expr: increase(container_oom_events_total{name!=""}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Container {{ $labels.name }} was OOM killed"
+          description: "The kernel killed a process inside {{ $labels.name }} due to memory pressure. Either raise the memory limit or investigate a leak; OOM kills masquerade as random network failures when connection pools die."
+          runbook: runbooks/container-oom-killed.md
+
+      # Informational: shows up in Grafana/Alertmanager UI only (routed to the
+      # "null" receiver) - perfect for watching the demo blips.
+      - alert: DemoDependencyNetworkBlip
+        expr: dependency_blip_active == 1
+        labels:
+          severity: info
+        annotations:
+          summary: "demo-dependency is in a simulated network blip"
+          description: "The demo dependency is injecting latency/errors/black-holes right now. Watch the SLO burn rates climb and the probes fail while /healthz (and Docker) stay green."
+          runbook: runbooks/demo-network-blip.md

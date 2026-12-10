@@ -1,0 +1,174 @@
+# =============================================================================
+# Coroot Community Edition - eBPF deep network visibility.
+#
+# Adapted VERBATIM from upstream
+#   https://raw.githubusercontent.com/coroot/coroot/main/deploy/docker-compose.yaml
+# (check there for newer revisions; upstream uses `pull_policy: always`)
+#
+# What you get: zero-instrumentation service map, per-connection DNS latency,
+# TCP retransmissions, dropped-packet reasons, app health without agents in
+# your code. UI on http://localhost:8888
+#
+# Why its own Prometheus: Coroot remote-writes its agent metrics into a
+# Prometheus with the Remote Write Receiver enabled, exactly like upstream.
+# =============================================================================
+
+x-default-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+networks:
+  monitoring:
+    name: sre-monitoring
+
+volumes:
+  coroot_data:
+  node_agent_data:
+  cluster_agent_data:
+  coroot_prometheus_data:
+  clickhouse_data:
+  clickhouse_logs:
+
+services:
+  coroot:
+    restart: always
+    image: ghcr.io/coroot/coroot:1.29.4
+    pull_policy: always
+    user: root
+    volumes:
+      - coroot_data:/data
+    ports:
+      - "127.0.0.1:8888:8080"         # direct access for debugging; the proxy is the front door
+    command:
+      - '--data-dir=/data'
+      - '--bootstrap-prometheus-url=http://coroot-prometheus:9090'
+      - '--bootstrap-refresh-interval=15s'
+      - '--bootstrap-clickhouse-address=clickhouse:9000'
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      coroot-prometheus:
+        condition: service_healthy
+    networks: [monitoring]
+    logging: *default-logging
+
+  node-agent:
+    restart: always
+    image: ghcr.io/coroot/coroot-node-agent:1.38.3
+    pull_policy: always
+    init: true                      # reaps agent children; without it stop hangs on zombies
+    privileged: true                # eBPF: required by upstream
+    pid: "host"
+    volumes:
+      # Docker Desktop masks /sys/kernel/tracing with sysfs; point TRACEFS_PATH
+      # at tracefs mounted on the WSL-shared /mnt/wsl (see README troubleshooting).
+      - ${TRACEFS_PATH:-/sys/kernel/tracing}:/sys/kernel/tracing
+      - /sys/kernel/debug:/sys/kernel/debug
+      - /sys/fs/cgroup:/host/sys/fs/cgroup
+      - node_agent_data:/data
+    command:
+      - '--collector-endpoint=http://coroot:8080'
+      - '--cgroupfs-root=/host/sys/fs/cgroup'
+      - '--wal-dir=/data'
+    networks: [monitoring]
+    logging: *default-logging
+
+  cluster-agent:
+    restart: always
+    image: ghcr.io/coroot/coroot-cluster-agent:1.12.0
+    pull_policy: always
+    volumes:
+      - cluster_agent_data:/data
+    command:
+      - '--coroot-url=http://coroot:8080'
+      - '--metrics-scrape-interval=15s'
+      - '--metrics-wal-dir=/data'
+    depends_on:
+      - coroot
+    networks: [monitoring]
+    logging: *default-logging
+
+  coroot-prometheus:
+    restart: always
+    image: prom/prometheus:v3.16.0
+    volumes:
+      - coroot_prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--web.enable-lifecycle'
+      - '--web.enable-remote-write-receiver'
+    ports:
+      - "127.0.0.1:9091:9090"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 3s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks: [monitoring]
+    logging: *default-logging
+
+  clickhouse:
+    restart: always
+    image: clickhouse/clickhouse-server:24.3
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - clickhouse_logs:/var/log/clickhouse-server
+    ports:
+      # host 9000 is taken; ClickHouse still listens on its default 9000 inside
+      - "127.0.0.1:9900:9000"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    configs:
+      - source: clickhouse_logging
+        target: /etc/clickhouse-server/config.d/logging_rules.xml
+      - source: clickhouse_user_logging
+        target: /etc/clickhouse-server/config.d/user_logging.xml
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks: [monitoring]
+    logging: *default-logging
+
+configs:
+  clickhouse_logging:
+    content: |
+      <clickhouse>
+        <logger>
+            <level>warning</level>
+            <console>true</console>
+        </logger>
+        <query_thread_log remove="remove"/>
+        <query_log remove="remove"/>
+        <text_log remove="remove"/>
+        <trace_log remove="remove"/>
+        <metric_log remove="remove"/>
+        <asynchronous_metric_log remove="remove"/>
+        <session_log remove="remove"/>
+        <part_log remove="remove"/>
+        <latency_log remove="remove"/>
+        <processors_profile_log remove="remove"/>
+      </clickhouse>
+  clickhouse_user_logging:
+    content: |
+      <clickhouse>
+        <profiles>
+          <default>
+            <log_queries>0</log_queries>
+            <log_query_threads>0</log_query_threads>
+            <log_processors_profiles>0</log_processors_profiles>
+          </default>
+        </profiles>
+      </clickhouse>

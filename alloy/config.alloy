@@ -1,0 +1,74 @@
+// =============================================================================
+// Grafana Alloy - container log collection into Loki.
+// Successor of Promtail: https://grafana.com/docs/alloy/latest/
+//
+// - discovery.docker finds every container on the host
+// - discovery.relabel turns Docker metadata into Loki labels
+//   (container name, stream, and the monitor.* labels you set in compose)
+// - loki.process extracts the "level" field from structured JSON logs
+// - loki.write pushes to Loki
+// =============================================================================
+logging {
+  level = "info"
+  format = "logfmt"
+}
+
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "15s"
+}
+
+discovery.relabel "container_logs" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_monitor_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_monitor_env"]
+    target_label  = "env"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "compose_service"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.container_logs.output
+  labels     = { job = "docker-logs" }
+  forward_to = [loki.process.container_logs.receiver]
+}
+
+// Extract "level" from JSON log lines (our demo apps log JSON); lines that
+// are not JSON simply pass through.
+loki.process "container_logs" {
+  stage.json {
+    expressions = { level = "level" }
+  }
+  stage.labels {
+    values = { level = "level" }
+  }
+  forward_to = [loki.write.loki.receiver]
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

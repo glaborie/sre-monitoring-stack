@@ -1,0 +1,17 @@
+{{ define "sre.title" }}[{{ .Status | toUpper }}][{{ .CommonLabels.severity }}] {{ .CommonLabels.alertname }}{{ if .CommonLabels.service }} - {{ .CommonLabels.service }}{{ end }}{{ end }}
+
+{{ define "sre.text" }}{{ range .Alerts }}*{{ .Annotations.summary }}*
+{{ .Annotations.description }}
+severity: `{{ .Labels.severity }}`{{ if .Labels.service }} | service: `{{ .Labels.service }}`{{ end }} | started: {{ .StartsAt.Format "2006-01-02 15:04:05 MST" }}
+{{ if .Annotations.runbook }}runbook: {{ .Annotations.runbook }}
+{{ end }}{{ end }}Alertmanager: {{ .ExternalURL }}{{ end }}
+
+{{ define "sre.email.subject" }}[{{ .Status | toUpper }}][{{ .CommonLabels.severity }}] {{ .CommonLabels.alertname }}{{ if .CommonLabels.service }} - {{ .CommonLabels.service }}{{ end }} ({{ len .Alerts }} alert{{ if gt (len .Alerts) 1 }}s{{ end }}){{ end }}
+
+{{ define "sre.email.text" }}{{ range .Alerts }}
+{{ .Annotations.summary }}
+  {{ .Annotations.description }}
+  severity={{ .Labels.severity }} started={{ .StartsAt.Format "2006-01-02 15:04:05 MST" }}
+{{ if .Annotations.runbook }}  runbook: {{ .Annotations.runbook }}
+{{ end }}{{ end }}
+Alertmanager: {{ .ExternalURL }}{{ end }}

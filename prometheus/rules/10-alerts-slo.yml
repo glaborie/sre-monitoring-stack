@@ -1,0 +1,85 @@
+# =============================================================================
+# SLO burn-rate alerts - page on symptoms, not causes.
+# Fast burn (user-visible right now) -> critical. Slow burn -> warning.
+# =============================================================================
+groups:
+  - name: slo-burn-rate-alerts
+    interval: 30s
+    rules:
+      - alert: SLOAvailabilityFastBurn
+        expr: slo:availability_burn:ratio_rate1h > 14.4 and on() slo:availability_burn:ratio_rate5m > 14.4
+        for: 2m
+        labels:
+          severity: critical
+          slo: availability
+        annotations:
+          summary: "demo-api availability SLO is burning fast"
+          description: "Error-budget burn rate {{ printf \"%.1f\" $value }}x sustained over both 1h and 5m windows (page threshold 14.4x). At this pace the 30d budget is gone in ~2 days. SLO: 99.9% successful requests."
+          runbook: runbooks/slo-burn-rate.md
+
+      - alert: SLOAvailabilitySlowBurn
+        expr: slo:availability_burn:ratio_rate6h > 6 and on() slo:availability_burn:ratio_rate30m > 6
+        for: 15m
+        labels:
+          severity: warning
+          slo: availability
+        annotations:
+          summary: "demo-api availability SLO is burning slowly"
+          description: "Error-budget burn rate {{ printf \"%.1f\" $value }}x over both 6h and 30m windows. Degradation is eating the budget; investigate before it pages."
+          runbook: runbooks/slo-burn-rate.md
+
+      - alert: SLOAvailabilityTicketBurn
+        expr: slo:availability_burn:ratio_rate1d > 3 and on() slo:availability_burn:ratio_rate2h > 3
+        for: 30m
+        labels:
+          severity: warning
+          tier: ticket
+          slo: availability
+        annotations:
+          summary: "demo-api availability SLO budget drain (ticket tier)"
+          description: "Sustained {{ printf \"%.1f\" $value }}x burn over 2h and 1d. No user emergency, but this belongs in the backlog."
+          runbook: runbooks/slo-burn-rate.md
+
+      - alert: SLOLatencyFastBurn
+        expr: slo:latency_burn:ratio_rate1h > 14.4 and on() slo:latency_burn:ratio_rate5m > 14.4
+        for: 2m
+        labels:
+          severity: critical
+          slo: latency
+        annotations:
+          summary: "demo-api latency SLO is burning fast"
+          description: "{{ printf \"%.1f\" $value }}x burn of the latency budget (99% of requests must finish < 500 ms) sustained over 1h and 5m. Requests are timing out or crawling - usually a dependency network issue, MTU problem or pool exhaustion."
+          runbook: runbooks/slo-burn-rate.md
+
+      - alert: SLOLatencySlowBurn
+        expr: slo:latency_burn:ratio_rate6h > 6 and on() slo:latency_burn:ratio_rate30m > 6
+        for: 15m
+        labels:
+          severity: warning
+          slo: latency
+        annotations:
+          summary: "demo-api latency SLO is burning slowly"
+          description: "Latency budget burn {{ printf \"%.1f\" $value }}x over 6h and 30m windows."
+          runbook: runbooks/slo-burn-rate.md
+
+      - alert: SLODependencyProbeFastBurn
+        expr: slo:dependency_probe_burn:ratio_rate1h > 14.4 and on(instance) slo:dependency_probe_burn:ratio_rate5m > 14.4
+        for: 2m
+        labels:
+          severity: critical
+          slo: dependency-availability
+        annotations:
+          summary: "Dependency probe failing fast: {{ $labels.instance }}"
+          description: "Synthetic probes against {{ $labels.instance }} show {{ printf \"%.1f\" $value }}x error-budget burn over 1h and 5m. The endpoint is unreachable or erroring while the container itself may still report healthy."
+          runbook: runbooks/blackbox-probe-failed.md
+
+      - alert: SLODependencyProbeSlowBurn
+        expr: slo:dependency_probe_burn:ratio_rate6h > 6 and on(instance) slo:dependency_probe_burn:ratio_rate30m > 6
+        for: 15m
+        labels:
+          severity: warning
+          slo: dependency-availability
+        annotations:
+          summary: "Dependency probe degrading: {{ $labels.instance }}"
+          description: "Probe error budget burn {{ printf \"%.1f\" $value }}x over 6h and 30m windows."
+          runbook: runbooks/blackbox-probe-failed.md

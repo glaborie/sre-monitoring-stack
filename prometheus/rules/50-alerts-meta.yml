@@ -1,0 +1,61 @@
+# =============================================================================
+# Meta-monitoring: alerts about the alerting pipeline itself. Without these,
+# every other alert can silently stop existing and nothing tells you.
+# =============================================================================
+groups:
+  - name: meta-alerting
+    interval: 30s
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+          service: monitoring
+        annotations:
+          summary: "Alerting pipeline heartbeat"
+          description: "Always firing by design. If this disappears from Alertmanager, Prometheus, Alertmanager or the routing is broken. Point an external dead-man switch (e.g. healthchecks.io) at it for true end-to-end proof."
+          runbook: runbooks/alerting-pipeline-broken.md
+
+      # slack|webhook only: the default .env has SMTP_HOST empty, so an
+      # unfiltered metric would fire forever out of the box.
+      - alert: AlertmanagerNotificationsFailing
+        expr: rate(alertmanager_notifications_failed_total{integration=~"slack|webhook"}[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Alertmanager is failing to deliver notifications"
+          description: "Failed notification sends for integration {{ $labels.integration }} over the last 10m. Alerts may be going nowhere - run `make test-alert` to verify the end-to-end path."
+          runbook: runbooks/alerting-pipeline-broken.md
+
+      # absent(up{...}) catches a target deleted from the scrape config, which
+      # up == 0 can never see: no series means no alert.
+      - alert: DockerEventsExporterSilent
+        expr: absent(up{job="docker-events"})
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "docker-events exporter has vanished from the scrape config"
+          description: "No up{} series for job=docker-events, so ContainerUnhealthy / ContainerOomKilled cannot fire. Restore the target in prometheus/prometheus.yml."
+          runbook: runbooks/alerting-pipeline-broken.md
+
+      # demo probes excluded on purpose: `make demo-off` empties that file.
+      - alert: CoreProbeTargetsMissing
+        expr: absent(probe_success{job=~"blackbox-internal|blackbox-dns-internal"})
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Core blackbox probe targets are missing"
+          description: "No probe_success series for the core blackbox jobs, so BlackboxProbeFailed cannot fire. Check the static targets in prometheus/prometheus.yml."
+          runbook: runbooks/alerting-pipeline-broken.md
+
+      - alert: PrometheusRuleEvaluationFailures
+        expr: increase(prometheus_rule_evaluation_failures_total[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus rule evaluation is failing"
+          description: "A rule group failed to evaluate, so its alerts silently stop. Check `docker logs prometheus` and the rules UI."
+          runbook: runbooks/alerting-pipeline-broken.md

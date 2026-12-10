@@ -1,0 +1,13 @@
+[
+  {
+    "targets": [
+      "http://demo-api:8000/healthz",
+      "http://demo-api:8000/api/data",
+      "http://demo-dependency:8001/healthz",
+      "http://demo-dependency:8001/upstream"
+    ],
+    "labels": {
+      "probe_scope": "demo"
+    }
+  }
+]

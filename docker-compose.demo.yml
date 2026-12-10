@@ -1,0 +1,84 @@
+# =============================================================================
+# Demo services: a small API + its dependency, which periodically suffers
+# "network blips" (latency spikes, 5xx bursts, connection black-holes) while
+# its process - and therefore its Docker healthcheck - stays perfectly healthy.
+#
+# This is the exact failure mode the stack is built to catch: the container
+# reports `healthy`, but the dependency probes and SLO burn-rate alerts fire.
+#
+# To simulate an app that goes unhealthy itself, set HEALTHZ_FAIL_AFTER_BLIPS
+# on demo-dependency (see below): /healthz starts failing after N blips, Docker
+# marks the container unhealthy, and the docker-events-exporter captures it.
+# =============================================================================
+
+x-default-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+networks:
+  monitoring:
+    name: sre-monitoring
+
+services:
+  demo-dependency:
+    build: ./demo/dependency
+    image: sre-demo-dependency:local
+    container_name: demo-dependency
+    restart: unless-stopped
+    environment:
+      BASE_LATENCY_MS: "30"
+      BASE_ERROR_PCT: "0"
+      # blip schedule: every BLIP_PERIOD_S, degrade for BLIP_DURATION_S
+      BLIP_MODE: "mixed"            # mixed = latency + errors + black-holes
+      BLIP_PERIOD_S: "90"
+      BLIP_DURATION_S: "40"
+      BLIP_ERROR_PCT: "70"
+      BLIP_LATENCY_MS: "1200"
+      BLACKHOLE_PROB: "0.30"        # fraction of blip requests that hang (MTU/conntrack-style)
+      # set to e.g. "2" to make /healthz fail after 2 blips -> container unhealthy
+      HEALTHZ_FAIL_AFTER_BLIPS: "0"
+    ports:                           # host access for smoke.sh + watching blips live
+      - "127.0.0.1:8881:8001"
+    labels:                          # picked up by prometheus docker_sd
+      monitor.scrape: "true"
+      monitor.port: "8001"
+      monitor.service: "demo-dependency"
+      monitor.env: "demo"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:8001/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 2
+      start_period: 10s
+    networks: [monitoring]
+    logging: *default-logging
+
+  demo-api:
+    build: ./demo/api
+    image: sre-demo-api:local
+    container_name: demo-api
+    restart: unless-stopped
+    environment:
+      UPSTREAM_URL: http://demo-dependency:8001
+      UPSTREAM_TIMEOUT_S: "2.0"
+      LOAD_RPS: "3"                  # built-in synthetic load so burn rates move
+      SERVICE_NAME: demo-api
+    ports:                           # publish so `make smoke` + README URLs work
+      - "127.0.0.1:8882:8000"
+    labels:
+      monitor.scrape: "true"
+      monitor.port: "8000"
+      monitor.service: "demo-api"
+      monitor.env: "demo"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:8000/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 2
+      start_period: 10s
+    depends_on:
+      - demo-dependency
+    networks: [monitoring]
+    logging: *default-logging

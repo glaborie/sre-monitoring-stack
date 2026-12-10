@@ -1,0 +1,58 @@
+# TLS front door for the Docker management UIs. Backends stay on the
+# internal network and are bound to 127.0.0.1.
+#
+# Auth model:
+#   portainer/arcane -> their own logins (HTTP Basic cannot front an SPA:
+#                       browsers do not attach the cached credential to
+#                       fetch()/XHR, so the UI breaks mid-session)
+#   coroot           -> GitHub SSO via oauth2-proxy
+#
+# oauth2-proxy is served on coroot's own hostname under /oauth2/* so its
+# session cookie is host-only. A shared cookie would need Domain=localhost,
+# which Chrome rejects as a single-label domain (observed: CSRF cookie never
+# stored -> 403 at the callback).
+{
+	admin 127.0.0.1:2019
+}
+
+(accesslog) {
+	# access log to stdout -> Alloy -> Loki (who opened a UI, and the outcome)
+	log {
+		output stdout
+		format console
+	}
+}
+
+https://portainer.{$PROXY_DOMAIN:localhost}:8443 {
+	tls internal
+	import accesslog
+	reverse_proxy portainer:9000
+}
+
+https://arcane.{$PROXY_DOMAIN:localhost}:8443 {
+	tls internal
+	import accesslog
+	reverse_proxy arcane:3552
+}
+
+https://coroot.{$PROXY_DOMAIN:localhost}:8443 {
+	tls internal
+	import accesslog
+
+	# oauth2-proxy's own endpoints: /oauth2/start, /oauth2/callback, ...
+	handle /oauth2/* {
+		reverse_proxy oauth2-proxy:4180
+	}
+
+	handle {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email
+			@unauth status 401
+			handle_response @unauth {
+				redir https://{http.request.hostport}/oauth2/start?rd=https://{http.request.hostport}{uri}
+			}
+		}
+		reverse_proxy coroot:8080
+	}
+}

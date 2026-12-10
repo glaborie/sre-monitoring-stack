@@ -1,0 +1,72 @@
+# TLS front door for the management UIs (Portainer, Arcane, Coroot), plus
+# GitHub SSO for Coroot via oauth2-proxy. Keep it in COMPOSE_FILE so those
+# ports are not published directly.
+#
+# One-time setup: create a GitHub OAuth App at
+# https://github.com/settings/developers with
+#   Homepage URL:            https://coroot.<PROXY_DOMAIN>:8443
+#   Authorization callback:  https://coroot.<PROXY_DOMAIN>:8443/oauth2/callback
+# then set OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET and
+# GITHUB_ALLOWED_USERS (your GitHub login, or an org) in .env.
+services:
+  caddy:
+    image: caddy:2.11.9
+    container_name: caddy
+    restart: unless-stopped
+    ports:
+      - "${PROXY_PORT:-8443}:8443"
+    environment:
+      PROXY_DOMAIN: ${PROXY_DOMAIN:-localhost}
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [monitoring]
+    depends_on:
+      - portainer
+      - arcane
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # GitHub SSO gate for Coroot (the only UI without a login of its own).
+  # Fail-closed: the default allowlist matches nobody until you set yours.
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+    container_name: oauth2-proxy
+    restart: unless-stopped
+    environment:
+      OAUTH2_PROXY_PROVIDER: github
+      OAUTH2_PROXY_CLIENT_ID: ${OAUTH2_PROXY_CLIENT_ID:-}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET:-}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:-}
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      OAUTH2_PROXY_REDIRECT_URL: https://coroot.${PROXY_DOMAIN:-localhost}:8443/oauth2/callback
+      OAUTH2_PROXY_WHITELIST_DOMAINS: coroot.${PROXY_DOMAIN:-localhost}:8443
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      # comma-separated GitHub logins or orgs
+      OAUTH2_PROXY_GITHUB_USERS: ${GITHUB_ALLOWED_USERS:-no-one-configured}
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_UPSTREAM: static://200
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+    networks: [monitoring]
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+volumes:
+  caddy_data:
+  caddy_config:

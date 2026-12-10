@@ -1,0 +1,86 @@
+# =============================================================================
+# Alertmanager - grouping, inhibition and escalation routing.
+# Values marked __TOKEN__ are rendered from .env by render.sh at startup.
+#
+# Routing model (Google SRE style):
+#   severity=critical -> oncall-critical   (Slack page channel + email, 1h repeat)
+#   severity=warning  -> warnings          (Slack warn channel + email, 4h repeat)
+#   severity=info     -> dropped           (visible in UI/API only)
+# For real paging with ack + escalation chains add PagerDuty or Grafana OnCall
+# (docs/EXTENDING.md).
+# =============================================================================
+
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: '__SMTP_HOST__:__SMTP_PORT__'
+  smtp_from: '__SMTP_FROM__'
+  smtp_auth_username: '__SMTP_USER__'
+  smtp_auth_password: '__SMTP_PASS__'
+
+templates:
+  - /etc/alertmanager/*.tmpl
+
+route:
+  receiver: warnings
+  group_by: [alertname, service]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Always-firing heartbeat: must not page. Point an external dead-man
+    # switch at it if you want proof the pipeline is alive.
+    - matchers:
+        - 'alertname = "Watchdog"'
+      receiver: "null"
+      repeat_interval: 12h
+    - matchers:
+        - 'severity = "critical"'
+      receiver: oncall-critical
+      group_wait: 10s
+      group_interval: 5m
+      repeat_interval: 1h
+    - matchers:
+        - 'severity = "warning"'
+      receiver: warnings
+      repeat_interval: 4h
+    - matchers:
+        - 'severity = "info"'
+      receiver: "null"
+      repeat_interval: 12h
+
+# One dead dependency should not fire 30 alerts: critical silences the
+# matching warning for the same alert+service while it is firing.
+inhibit_rules:
+  - source_matchers: ['severity = "critical"']
+    target_matchers: ['severity = "warning"']
+    equal: ['alertname', 'service']
+
+receivers:
+  - name: oncall-critical
+    slack_configs:
+      - api_url: '__SLACK_WEBHOOK_URL_PAGE__'
+        send_resolved: true
+        title: '{{ template "sre.title" . }}'
+        text: '{{ template "sre.text" . }}'
+    email_configs:
+      - to: '__ALERT_EMAIL_PAGE__'
+        send_resolved: true
+        headers:
+          Subject: '{{ template "sre.email.subject" . }}'
+        text: '{{ template "sre.email.text" . }}'
+
+  - name: warnings
+    slack_configs:
+      - api_url: '__SLACK_WEBHOOK_URL_WARN__'
+        send_resolved: true
+        title: '{{ template "sre.title" . }}'
+        text: '{{ template "sre.text" . }}'
+    email_configs:
+      - to: '__ALERT_EMAIL_WARN__'
+        send_resolved: true
+        headers:
+          Subject: '{{ template "sre.email.subject" . }}'
+        text: '{{ template "sre.email.text" . }}'
+
+  # Drop target for informational alerts (still visible in the AM UI).
+  - name: "null"

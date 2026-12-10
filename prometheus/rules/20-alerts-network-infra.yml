@@ -1,0 +1,88 @@
+# =============================================================================
+# Host-level network + capacity alerts (USE method: utilization, saturation,
+# errors). These are the "why is the network broken" tier that runs below the
+# SLO alerts.
+# =============================================================================
+groups:
+  - name: network-infrastructure
+    interval: 30s
+    rules:
+      - alert: NodeHighTcpRetransmits
+        expr: (rate(node_netstat_Tcp_RetransSegs[5m]) / rate(node_netstat_Tcp_OutSegs[5m])) > 0.02 and rate(node_netstat_Tcp_OutSegs[5m]) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TCP retransmission ratio {{ printf \"%.2f\" $value }} on {{ $labels.instance }}"
+          description: "More than 2% of outbound TCP segments are being retransmitted for 10m. Typical causes: packet loss on an overlay/VPN, MTU mismatch (handshake OK, big packets black-holed), NIC errors or a saturated uplink."
+          runbook: runbooks/node-high-tcp-retransmits.md
+
+      - alert: NodeNetworkDrops
+        expr: sum by (device) (rate(node_network_receive_drop_total{device!="lo"}[5m])) > 10 or sum by (device) (rate(node_network_transmit_drop_total{device!="lo"}[5m])) > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Packets being dropped on {{ $labels.device }} ({{ $labels.instance }})"
+          description: "Sustained RX/TX drops on interface {{ $labels.device }}. Often a ring-buffer/saturation problem, conntrack pressure, or a bridging issue."
+          runbook: runbooks/node-network-drops-errors.md
+
+      - alert: NodeNetworkErrors
+        expr: sum by (device) (rate(node_network_receive_errs_total{device!="lo"}[5m])) > 5 or sum by (device) (rate(node_network_transmit_errs_total{device!="lo"}[5m])) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Interface errors on {{ $labels.device }} ({{ $labels.instance }})"
+          description: "Hardware/driver level errors climbing on {{ $labels.device }} (CRC errors, carrier loss). Check cabling, NIC and virtualization backend."
+          runbook: runbooks/node-network-drops-errors.md
+
+      - alert: NodeConntrackNearLimit
+        expr: node_nf_conntrack_entries / node_nf_conntrack_entries_limit > 0.90
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Conntrack table {{ printf \"%.1f\" $value }} full on {{ $labels.instance }}"
+          description: "The kernel conntrack table is above 90% capacity. When it overflows, NEW connections are silently dropped - containers keep answering localhost healthchecks while all external traffic fails. Raise nf_conntrack_max or fix connection leaks."
+          runbook: runbooks/node-conntrack-near-limit.md
+
+      - alert: NodeFilesystemAlmostFull
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|squashfs|nsfs|overlay|iso9660", mountpoint!~"^/(proc|sys|host)"} / node_filesystem_size_bytes{fstype!~"tmpfs|squashfs|nsfs|overlay|iso9660", mountpoint!~"^/(proc|sys|host)"}) < 0.10
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Filesystem {{ $labels.mountpoint }} only {{ $value | humanizePercentage }} free"
+          description: "Less than 10% free space on {{ $labels.mountpoint }} for 30m. Docker/Loki/TSDB writes will start failing soon."
+          runbook: runbooks/node-filesystem.md
+
+      - alert: NodeFilesystemFull
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|squashfs|nsfs|overlay|iso9660", mountpoint!~"^/(proc|sys|host)"} / node_filesystem_size_bytes{fstype!~"tmpfs|squashfs|nsfs|overlay|iso9660", mountpoint!~"^/(proc|sys|host)"}) < 0.02
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Filesystem {{ $labels.mountpoint }} critically full ({{ $value | humanizePercentage }} free)"
+          description: "Less than 2% free on {{ $labels.mountpoint }}. Expect write failures and data loss risk NOW."
+          runbook: runbooks/node-filesystem.md
+
+      - alert: MonitoringComponentDown
+        expr: up{job=~"node-exporter|cadvisor|docker-events|blackbox-exporter|alertmanager|loki|grafana|alloy|prometheus"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Monitoring component {{ $labels.job }} is down"
+          description: "Scrape of {{ $labels.job }} ({{ $labels.instance }}) has been failing for 5m. Blind spots in monitoring are incidents by themselves - fix this before trusting any other signal."
+          runbook: runbooks/monitoring-component-down.md
+
+      - alert: PrometheusConfigReloadFailed
+        expr: prometheus_config_last_reload_successful == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus failed to reload its configuration"
+          description: "The last config/rule reload failed - the on-disk files differ from what is running. Check `docker logs prometheus` and `make reload` after fixing."
+          runbook: runbooks/monitoring-component-down.md

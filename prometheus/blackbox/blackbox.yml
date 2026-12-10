@@ -1,0 +1,38 @@
+# Blackbox exporter probe modules.
+# http_2xx      - HTTP GET, expect 2xx (add tls_config + bearer for real deps)
+# icmp          - ping (needs NET_RAW, granted in docker-compose.yml)
+# dns_internal  - resolves a core service via Docker's embedded DNS (127.0.0.11)
+# dns_egress    - resolves an external name via a public resolver (1.1.1.1)
+modules:
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      valid_http_versions: ["HTTP/1.1", "HTTP/2.0"]
+      follow_redirects: true
+      no_follow_redirects: false
+
+  icmp:
+    prober: icmp
+    timeout: 5s
+    icmp:
+      preferred_ip_protocol: ip4
+
+  dns_internal:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: "grafana"
+      preferred_ip_protocol: ip4
+      transport_protocol: udp
+      valid_rcodes: [NOERROR]
+
+  dns_egress:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: "prometheus.io"
+      preferred_ip_protocol: ip4
+      transport_protocol: udp
+      valid_rcodes: [NOERROR]

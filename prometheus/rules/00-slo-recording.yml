@@ -1,0 +1,97 @@
+# =============================================================================
+# SLO recording rules.
+#
+# Convention: burn rate = (observed error ratio) / (error budget).
+#   demo-api availability: 99.9% good requests  -> budget 0.001
+#   demo-api latency:      99% of requests < 500ms -> budget 0.01
+#   demo-dependency probes: 99.5% success     -> budget 0.005
+#
+# Alert tiers (Google SRE Workbook ch.5):
+#   fast  burn: > 14.4x over 1h AND > 14.4x over 5m   -> PAGE
+#   slow  burn: > 6x    over 6h AND > 6x    over 30m  -> PAGE (warning)
+#   ticket burn: > 3x    over 1d AND > 3x    over 2h   -> WARNING (backlog)
+# =============================================================================
+groups:
+  - name: slo-recording
+    interval: 30s
+    rules:
+      # ---------------- demo-api availability SLO (99.9%) ----------------
+      - record: slo:availability_error:ratio_rate5m
+        expr: 1 - (sum(rate(http_requests_total{service="demo-api", code=~"2..|3.."}[5m])) / sum(rate(http_requests_total{service="demo-api"}[5m])))
+      - record: slo:availability_error:ratio_rate30m
+        expr: 1 - (sum(rate(http_requests_total{service="demo-api", code=~"2..|3.."}[30m])) / sum(rate(http_requests_total{service="demo-api"}[30m])))
+      - record: slo:availability_error:ratio_rate1h
+        expr: 1 - (sum(rate(http_requests_total{service="demo-api", code=~"2..|3.."}[1h])) / sum(rate(http_requests_total{service="demo-api"}[1h])))
+      - record: slo:availability_error:ratio_rate2h
+        expr: 1 - (sum(rate(http_requests_total{service="demo-api", code=~"2..|3.."}[2h])) / sum(rate(http_requests_total{service="demo-api"}[2h])))
+      - record: slo:availability_error:ratio_rate6h
+        expr: 1 - (sum(rate(http_requests_total{service="demo-api", code=~"2..|3.."}[6h])) / sum(rate(http_requests_total{service="demo-api"}[6h])))
+      - record: slo:availability_error:ratio_rate1d
+        expr: 1 - (sum(rate(http_requests_total{service="demo-api", code=~"2..|3.."}[1d])) / sum(rate(http_requests_total{service="demo-api"}[1d])))
+      - record: slo:availability_burn:ratio_rate5m
+        expr: slo:availability_error:ratio_rate5m / 0.001
+      - record: slo:availability_burn:ratio_rate30m
+        expr: slo:availability_error:ratio_rate30m / 0.001
+      - record: slo:availability_burn:ratio_rate1h
+        expr: slo:availability_error:ratio_rate1h / 0.001
+      - record: slo:availability_burn:ratio_rate2h
+        expr: slo:availability_error:ratio_rate2h / 0.001
+      - record: slo:availability_burn:ratio_rate6h
+        expr: slo:availability_error:ratio_rate6h / 0.001
+      - record: slo:availability_burn:ratio_rate1d
+        expr: slo:availability_error:ratio_rate1d / 0.001
+
+      # ---------------- demo-api latency SLO (99% < 500 ms) ----------------
+      - record: slo:latency_error:ratio_rate5m
+        expr: 1 - (sum(rate(http_request_duration_seconds_bucket{service="demo-api", le="0.5"}[5m])) / sum(rate(http_request_duration_seconds_count{service="demo-api"}[5m])))
+      - record: slo:latency_error:ratio_rate30m
+        expr: 1 - (sum(rate(http_request_duration_seconds_bucket{service="demo-api", le="0.5"}[30m])) / sum(rate(http_request_duration_seconds_count{service="demo-api"}[30m])))
+      - record: slo:latency_error:ratio_rate1h
+        expr: 1 - (sum(rate(http_request_duration_seconds_bucket{service="demo-api", le="0.5"}[1h])) / sum(rate(http_request_duration_seconds_count{service="demo-api"}[1h])))
+      - record: slo:latency_error:ratio_rate2h
+        expr: 1 - (sum(rate(http_request_duration_seconds_bucket{service="demo-api", le="0.5"}[2h])) / sum(rate(http_request_duration_seconds_count{service="demo-api"}[2h])))
+      - record: slo:latency_error:ratio_rate6h
+        expr: 1 - (sum(rate(http_request_duration_seconds_bucket{service="demo-api", le="0.5"}[6h])) / sum(rate(http_request_duration_seconds_count{service="demo-api"}[6h])))
+      - record: slo:latency_error:ratio_rate1d
+        expr: 1 - (sum(rate(http_request_duration_seconds_bucket{service="demo-api", le="0.5"}[1d])) / sum(rate(http_request_duration_seconds_count{service="demo-api"}[1d])))
+      - record: slo:latency_burn:ratio_rate5m
+        expr: slo:latency_error:ratio_rate5m / 0.01
+      - record: slo:latency_burn:ratio_rate30m
+        expr: slo:latency_error:ratio_rate30m / 0.01
+      - record: slo:latency_burn:ratio_rate1h
+        expr: slo:latency_error:ratio_rate1h / 0.01
+      - record: slo:latency_burn:ratio_rate2h
+        expr: slo:latency_error:ratio_rate2h / 0.01
+      - record: slo:latency_burn:ratio_rate6h
+        expr: slo:latency_error:ratio_rate6h / 0.01
+      - record: slo:latency_burn:ratio_rate1d
+        expr: slo:latency_error:ratio_rate1d / 0.01
+
+      # -------- demo-dependency probe SLO (99.5% of probes succeed) --------
+      # One series per probed endpoint (label: instance). To watch OTHER
+      # dependencies, add probes to prometheus.yml (blackbox jobs) and copy
+      # these two rule pairs with the right job selector and objective.
+      - record: slo:dependency_probe_error:ratio_rate5m
+        expr: 1 - (avg by (instance) (avg_over_time(probe_success{job="blackbox-demo-probes"}[5m])))
+      - record: slo:dependency_probe_error:ratio_rate30m
+        expr: 1 - (avg by (instance) (avg_over_time(probe_success{job="blackbox-demo-probes"}[30m])))
+      - record: slo:dependency_probe_error:ratio_rate1h
+        expr: 1 - (avg by (instance) (avg_over_time(probe_success{job="blackbox-demo-probes"}[1h])))
+      - record: slo:dependency_probe_error:ratio_rate2h
+        expr: 1 - (avg by (instance) (avg_over_time(probe_success{job="blackbox-demo-probes"}[2h])))
+      - record: slo:dependency_probe_error:ratio_rate6h
+        expr: 1 - (avg by (instance) (avg_over_time(probe_success{job="blackbox-demo-probes"}[6h])))
+      - record: slo:dependency_probe_error:ratio_rate1d
+        expr: 1 - (avg by (instance) (avg_over_time(probe_success{job="blackbox-demo-probes"}[1d])))
+      - record: slo:dependency_probe_burn:ratio_rate5m
+        expr: slo:dependency_probe_error:ratio_rate5m / 0.005
+      - record: slo:dependency_probe_burn:ratio_rate30m
+        expr: slo:dependency_probe_error:ratio_rate30m / 0.005
+      - record: slo:dependency_probe_burn:ratio_rate1h
+        expr: slo:dependency_probe_error:ratio_rate1h / 0.005
+      - record: slo:dependency_probe_burn:ratio_rate2h
+        expr: slo:dependency_probe_error:ratio_rate2h / 0.005
+      - record: slo:dependency_probe_burn:ratio_rate6h
+        expr: slo:dependency_probe_error:ratio_rate6h / 0.005
+      - record: slo:dependency_probe_burn:ratio_rate1d
+        expr: slo:dependency_probe_error:ratio_rate1d / 0.005

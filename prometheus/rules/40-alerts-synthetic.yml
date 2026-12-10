@@ -1,0 +1,38 @@
+# =============================================================================
+# Synthetic (blackbox) alert rules - the outside view.
+# probe_success == 0 is the single most direct "the network path is broken"
+# signal available, independent of anything the container thinks about itself.
+# =============================================================================
+groups:
+  - name: synthetic-probes
+    interval: 30s
+    rules:
+      - alert: BlackboxProbeFailed
+        expr: probe_success == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Probe failing: {{ $labels.instance }}"
+          description: "Synthetic probe {{ $labels.instance }} (scope: {{ $labels.probe_scope }}) has failed for 2m. The endpoint answers nothing usable - DNS failure, connection refused/timeout or non-2xx response. The container may still report healthy: check DNS, MTU and conntrack first."
+          runbook: runbooks/blackbox-probe-failed.md
+
+      - alert: BlackboxProbeSlow
+        expr: probe_duration_seconds > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Probe slow: {{ $labels.instance }} took {{ printf \"%.2f\" $value }}s"
+          description: "Probes against {{ $labels.instance }} consistently take over 1s. Latency degradation usually precedes outright failure - check retransmits, DNS latency and the Coroot service map."
+          runbook: runbooks/blackbox-probe-slow.md
+
+      - alert: BlackboxCertExpiringSoon
+        expr: probe_ssl_earliest_cert_expiry - time() < 1209600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TLS certificate expiring: {{ $labels.instance }}"
+          description: "Certificate for {{ $labels.instance }} expires in less than 14 days ({{ $value | humanizeDuration }} remaining). Only evaluated for https targets."
+          runbook: runbooks/cert-expiring.md
