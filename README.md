@@ -6,21 +6,49 @@ Metrics, synthetic probes, logs, event capture, SLO burn-rate alerting and
 Slack/email escalation - assembled from the standard open-source tools an SRE
 already knows, wired the way the Google SRE workbook recommends.
 
-```
-                              ┌────────────────────────────────────────────┐
-   containers (yours + demo)  │                  alert paths               │
- ┌──────────┐  docker labels │  Prometheus ── rules(15s) ──► Alertmanager │
- │ demo-api │◄──scrape────────┤   ▲        burn-rate + infra + probes ─┐   │
- │ demo-    │                 │   │                                    ▼   │
- │ depend.  │  healthchecks   │   │        ┌──────────────┐      Slack page
- └──────────┘  lie on purpose │   │        │ Coroot (eBPF)│      Slack warn
-        ▲                     │   │        │  service map │      Email
-        │  blackbox probes    │   │        │  DNS/retrans │
-        └─────────────────────┤   │        └──────────────┘
- docker-events ──► exporter ──┤   │
-   (health/die/oom events)    │   ▼
- containers ──► Alloy ──► Loki│  Grafana ◄── provisioned dashboards + runbooks
- host ──► node-exporter/cadvisor
+```mermaid
+flowchart LR
+  subgraph containers["containers (yours + demo)"]
+    api["demo-api"]
+    dep["demo-dependency<br/>healthchecks lie on purpose"]
+  end
+
+  subgraph core["monitoring core"]
+    prom["Prometheus"]
+    am["Alertmanager"]
+    graf["Grafana<br/>+ provisioned dashboards"]
+    alloy["Alloy"]
+    loki["Loki"]
+  end
+
+  subgraph host["host network"]
+    ne["node-exporter<br/>retransmits, drops, conntrack"]
+    cad["cAdvisor<br/>restarts, OOM"]
+  end
+
+  bb["blackbox-exporter"]
+  ev["docker-events-exporter"]
+  coroot["Coroot (eBPF)<br/>service map, DNS, retrans"]
+  slack["Slack page / Slack warn / Email"]
+  rb["runbooks/"]
+
+  api -- "docker labels: scrape" --> prom
+  bb -- "HTTP / ICMP / DNS probes" --> api
+  dep -- "probed dependency path" --> bb
+  bb --> prom
+  ev -- "health/die/oom events" --> prom
+  ne --> prom
+  cad --> prom
+  coroot --> prom
+  prom -- "rules every 15s" --> am
+  am -- "burn-rate + infra + probes" --> slack
+  api -- "json-file logs" --> alloy
+  dep -- "json-file logs" --> alloy
+  ev --> alloy
+  alloy --> loki
+  loki --> graf
+  prom --> graf
+  graf --- rb
 ```
 
 ## The problem this solves
