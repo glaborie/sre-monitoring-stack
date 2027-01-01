@@ -7,7 +7,9 @@ import glob
 import json
 import os
 import py_compile
+import subprocess
 import sys
+import tempfile
 
 try:
     import yaml
@@ -39,7 +41,7 @@ yaml_files = [
     "prometheus/alertmanager/alertmanager.yml",
     "prometheus/rules/00-slo-recording.yml", "prometheus/rules/10-alerts-slo.yml",
     "prometheus/rules/20-alerts-network-infra.yml", "prometheus/rules/30-alerts-containers.yml",
-    "prometheus/rules/40-alerts-synthetic.yml",
+    "prometheus/rules/40-alerts-synthetic.yml", "prometheus/rules/50-alerts-meta.yml",
     "loki/loki.yml",
     "grafana/provisioning/datasources/datasources.yml",
     "grafana/provisioning/dashboards/dashboards.yml",
@@ -130,15 +132,59 @@ else:
     ok(f"all {len(set(runbooks_expected))} referenced runbooks exist")
 
 # alertmanager templates referenced must exist
-with open(am) as fh:
-    am_text = fh.read()
 tmpl = os.path.join(ROOT, "prometheus/alertmanager/templates.tmpl")
 tmpl_text = open(tmpl).read() if os.path.exists(tmpl) else ""
-for name in ("sre.title", "sre.text", "sre.email.subject", "sre.email.text"):
-    if f'define "{name}"' not in tmpl_text:
-        problem(f"template define {name} missing in templates.tmpl")
+missing_templates = [name for name in ("sre.title", "sre.text", "sre.email.subject", "sre.email.text")
+                     if f'define "{name}"' not in tmpl_text]
+if missing_templates:
+    problem(f"alertmanager templates missing: {missing_templates}")
 else:
     ok("alertmanager templates define all referenced names")
+
+# render.sh: secret escaping and optional Slack blocks
+render_sh = os.path.join(ROOT, "prometheus/alertmanager/render.sh")
+template = os.path.join(ROOT, "prometheus/alertmanager/alertmanager.yml")
+tokens = ("__SMTP_HOST__", "__SMTP_PORT__", "__SMTP_FROM__", "__SMTP_USER__",
+          "__SMTP_PASS__", "__ALERT_EMAIL_PAGE__", "__ALERT_EMAIL_WARN__",
+          "__SLACK_WEBHOOK_URL_PAGE__", "__SLACK_WEBHOOK_URL_WARN__")
+for label, webhooks, expect_slack in (
+    ("quote escaping", {"SLACK_WEBHOOK_URL_PAGE": "https://hooks.example/x?a=1&b=2",
+                        "SLACK_WEBHOOK_URL_WARN": "https://hooks.example/y?c=3&d=4"}, True),
+    ("unset webhooks", {}, False),
+):
+    with tempfile.NamedTemporaryFile(suffix=".yml", delete=False) as tmp:
+        out = tmp.name
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("SLACK_WEBHOOK_URL_", "SMTP_", "ALERT_EMAIL_"))}
+    env.update({"ALERTMANAGER_TEMPLATE": template, "ALERTMANAGER_RENDER_OUT": out,
+                "RENDER_ONLY": "1", "SMTP_PASS": "p@ss'word&|\\x", **webhooks})
+    try:
+        proc = subprocess.run(["sh", render_sh], env=env, capture_output=True, text=True)
+        if proc.returncode != 0:
+            problem(f"render.sh failed ({label}): {proc.stderr.strip()}")
+            continue
+        with open(out) as fh:
+            rendered = fh.read()
+        try:
+            cfg = yaml.safe_load(rendered)
+        except Exception as exc:
+            problem(f"render.sh output is not valid YAML ({label}): {exc}")
+            continue
+        leftover = [t for t in tokens if t in rendered]
+        if leftover:
+            problem(f"render.sh left placeholders ({label}): {leftover}")
+        elif cfg["global"]["smtp_auth_password"] != "p@ss'word&|\\x":
+            problem(f"render.sh mangled SMTP_PASS ({label}): {cfg['global']['smtp_auth_password']!r}")
+        elif expect_slack and not all(
+                any("slack_configs" in r for r in cfg["receivers"] if r["name"] == n)
+                for n in ("oncall-critical", "warnings")):
+            problem(f"render.sh dropped slack_configs ({label})")
+        elif not expect_slack and any("slack_configs" in r for r in cfg["receivers"]):
+            problem(f"render.sh kept slack_configs with webhooks unset ({label})")
+        else:
+            ok(f"alertmanager render ({label})")
+    finally:
+        os.unlink(out)
 
 print()
 if problems:

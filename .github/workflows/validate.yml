@@ -11,6 +11,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: pip install pyyaml
       - run: make validate
+      - name: promtool check rules
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/prometheus/rules:/rules:ro" \
+            prom/prometheus:v3.16.0 check rules \
+            /rules/00-slo-recording.yml /rules/10-alerts-slo.yml \
+            /rules/20-alerts-network-infra.yml /rules/30-alerts-containers.yml \
+            /rules/40-alerts-synthetic.yml /rules/50-alerts-meta.yml
       # Every overlay must render. ARCANE_ENCRYPTION_KEY is the only var compose
       # refuses to default, so a throwaway key stands in for the real one.
       - name: docker compose config
