@@ -18,7 +18,7 @@ groups:
           runbook: runbooks/node-high-tcp-retransmits.md
 
       - alert: NodeNetworkDrops
-        expr: sum by (device) (rate(node_network_receive_drop_total{device!="lo"}[5m])) > 10 or sum by (device) (rate(node_network_transmit_drop_total{device!="lo"}[5m])) > 10
+        expr: sum by (device, instance) (rate(node_network_receive_drop_total{device!="lo"}[5m])) > 10 or sum by (device, instance) (rate(node_network_transmit_drop_total{device!="lo"}[5m])) > 10
         for: 10m
         labels:
           severity: warning
@@ -28,7 +28,7 @@ groups:
           runbook: runbooks/node-network-drops-errors.md
 
       - alert: NodeNetworkErrors
-        expr: sum by (device) (rate(node_network_receive_errs_total{device!="lo"}[5m])) > 5 or sum by (device) (rate(node_network_transmit_errs_total{device!="lo"}[5m])) > 5
+        expr: sum by (device, instance) (rate(node_network_receive_errs_total{device!="lo"}[5m])) > 5 or sum by (device, instance) (rate(node_network_transmit_errs_total{device!="lo"}[5m])) > 5
         for: 10m
         labels:
           severity: warning

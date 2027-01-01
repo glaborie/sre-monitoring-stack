@@ -28,6 +28,16 @@ groups:
           description: "Failed notification sends for integration {{ $labels.integration }} over the last 10m. Alerts may be going nowhere - run `make test-alert` to verify the end-to-end path."
           runbook: runbooks/alerting-pipeline-broken.md
 
+      - alert: DockerEventsStreamDisconnected
+        expr: events_exporter_event_stream_connected == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "docker-events exporter lost the Docker event stream"
+          description: "The exporter has been unable to read Docker events for 5m, so health transitions, OOMs and restarts are not observed. Check `docker logs docker-events-exporter`."
+          runbook: runbooks/alerting-pipeline-broken.md
+
       # absent(up{...}) catches a target deleted from the scrape config, which
       # up == 0 can never see: no series means no alert.
       - alert: DockerEventsExporterSilent
