@@ -1,11 +1,11 @@
 #!/bin/sh
 # Render alertmanager.yml: substitute __TOKENS__ with values from the
 # environment (set via docker-compose environment / .env).
-# esc() escapes sed special chars (&, |, backslash) so webhook URLs,
-# emails and passwords survive substitution.
+# esc() doubles single quotes for YAML and escapes sed special chars (&, |,
+# backslash) so webhook URLs, emails and passwords survive substitution.
 set -eu
 
-esc() { printf '%s' "$1" | sed 's/[&|\]/\\&/g'; }
+esc() { printf '%s' "$1" | sed "s/'/''/g" | sed 's/[&|\]/\\&/g'; }
 
 SLACK_WEBHOOK_URL_PAGE="$(esc "${SLACK_WEBHOOK_URL_PAGE:-http://slack.invalid/unset}")"
 SLACK_WEBHOOK_URL_WARN="$(esc "${SLACK_WEBHOOK_URL_WARN:-http://slack.invalid/unset}")"

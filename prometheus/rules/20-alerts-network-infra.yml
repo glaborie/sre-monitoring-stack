@@ -68,7 +68,7 @@ groups:
           runbook: runbooks/node-filesystem.md
 
       - alert: MonitoringComponentDown
-        expr: up{job=~"node-exporter|cadvisor|docker-events|blackbox-exporter|alertmanager|loki|grafana|alloy|prometheus"} == 0
+        expr: up{job=~"node-exporter|cadvisor|docker-events|blackbox-internal|blackbox-dns-internal|blackbox-dns-egress|blackbox-icmp-egress|alertmanager|loki|grafana|alloy|prometheus"} == 0
         for: 5m
         labels:
           severity: critical
