@@ -19,7 +19,7 @@ DASHBOARDS=(
 fetch_one() {
   local id="$1" name="$2" out
   out="$DIR/$name.json"
-  # skip if already fetched today's revision
+  # skip if already downloaded
   if [[ -s "$out" ]]; then
     echo "ok   (cached) $name"
     return 0
