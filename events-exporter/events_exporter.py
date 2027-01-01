@@ -28,6 +28,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 DOCKER_SOCKET = os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
@@ -105,10 +106,10 @@ def snapshot_container_health():
 def event_loop():
     """Consume `GET /events` forever; reconnect on any error."""
     global LAST_EVENT_TS
-    filters = json.dumps({"type": ["container"]})
+    filters = urllib.parse.urlencode({"filters": json.dumps({"type": ["container"]})})
     while True:
         try:
-            resp = docker_request("GET", f"/events?filters={filters}")
+            resp = docker_request("GET", f"/events?{filters}")
             if resp.status != 200:
                 raise RuntimeError(f"/events returned {resp.status}")
             for raw_line in resp:

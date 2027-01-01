@@ -66,7 +66,7 @@ scrape_configs:
       - source_labels: [__meta_docker_container_label_monitor_port]
         regex: ".+"
         action: keep
-      - source_labels: [__meta_docker_container_network_ip, __meta_docker_container_label_monitor_port]
+      - source_labels: [__meta_docker_network_ip, __meta_docker_container_label_monitor_port]
         separator: ":"
         target_label: __address__
       - source_labels: [__meta_docker_container_name]
@@ -76,7 +76,7 @@ scrape_configs:
         target_label: service
       - source_labels: [__meta_docker_container_label_monitor_env]
         target_label: env
-      - source_labels: [__meta_docker_container_network_name]
+      - source_labels: [__meta_docker_network_name]
         target_label: docker_network
 
   # --------------------------------------------------------- synthetic probes --
