@@ -12,7 +12,7 @@ providers:
       path: /var/lib/grafana/dashboards-local
 
   # Community dashboards fetched by scripts/fetch-community-dashboards.sh
-  # (Node Exporter Full 1860, cAdvisor 1423, Blackbox 13646, Loki 13407,
+  # (Node Exporter Full 1860, cAdvisor 10566, Blackbox 13646, Loki 13407,
   #  Alertmanager 9578)
   - name: community
     orgId: 1

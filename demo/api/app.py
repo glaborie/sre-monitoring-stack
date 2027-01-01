@@ -71,31 +71,23 @@ app = Flask(__name__)
 
 
 def call_dependency():
-    """Two attempts, then give up. Returns (upstream_status|None, elapsed_s)."""
-    dep = "demo-dependency"
+    """Two attempts, then give up. Returns (upstream_status|None, code, outcome, elapsed_s)."""
     start = time.perf_counter()
+    code, outcome = "conn-error", "error"
     for attempt in (1, 2):
         try:
             r = requests.get(f"{UPSTREAM_URL}/upstream", timeout=UPSTREAM_TIMEOUT)
-            elapsed = time.perf_counter() - start
-            DEP_LATENCY.labels(SERVICE, dep).observe(elapsed)
-            outcome = "ok" if r.ok else "error"
-            DEP_REQUESTS.labels(SERVICE, dep, str(r.status_code), outcome).inc()
             if r.ok:
-                return r.status_code, elapsed
-            if attempt == 2:
-                return r.status_code, elapsed
+                return r.status_code, str(r.status_code), "ok", time.perf_counter() - start
+            code, outcome = str(r.status_code), "error"
         except requests.exceptions.Timeout:
-            DEP_REQUESTS.labels(SERVICE, dep, "timeout", "timeout").inc()
-            if attempt == 2:
-                return None, time.perf_counter() - start
+            code, outcome = "timeout", "timeout"
         except requests.exceptions.RequestException as exc:
-            DEP_REQUESTS.labels(SERVICE, dep, "conn-error", "error").inc()
+            code, outcome = "conn-error", "error"
             LOG.info("dependency connection error: %s", exc.__class__.__name__)
-            if attempt == 2:
-                return None, time.perf_counter() - start
-        time.sleep(0.2)
-    return None, time.perf_counter() - start
+        if attempt == 1:
+            time.sleep(0.2)
+    return None, code, outcome, time.perf_counter() - start
 
 
 @app.get("/healthz")
@@ -108,7 +100,9 @@ def healthz():
 def api_data():
     rid = uuid.uuid4().hex[:12]
     start = time.perf_counter()
-    upstream_status, dep_dt = call_dependency()
+    upstream_status, dep_code, dep_outcome, dep_dt = call_dependency()
+    DEP_REQUESTS.labels(SERVICE, "demo-dependency", dep_code, dep_outcome).inc()
+    DEP_LATENCY.labels(SERVICE, "demo-dependency").observe(dep_dt)
     total = time.perf_counter() - start
     code = 200 if upstream_status == 200 else 503
     REQUESTS.labels(SERVICE, "/api/data", str(code)).inc()
