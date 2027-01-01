@@ -106,7 +106,7 @@ def snapshot_container_health():
 
 def event_loop():
     """Consume `GET /events` forever; reconnect on any error."""
-    global LAST_EVENT_TS, EVENT_STREAM_CONNECTED
+    global LAST_EVENT_TS
     filters = urllib.parse.urlencode({"filters": json.dumps({"type": ["container"]})})
     while True:
         with LOCK:
