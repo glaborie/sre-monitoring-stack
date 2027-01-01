@@ -24,6 +24,7 @@ modules:
     timeout: 5s
     dns:
       query_name: "grafana"
+      query_type: A
       preferred_ip_protocol: ip4
       transport_protocol: udp
       valid_rcodes: [NOERROR]
@@ -33,6 +34,7 @@ modules:
     timeout: 5s
     dns:
       query_name: "prometheus.io"
+      query_type: A
       preferred_ip_protocol: ip4
       transport_protocol: udp
       valid_rcodes: [NOERROR]

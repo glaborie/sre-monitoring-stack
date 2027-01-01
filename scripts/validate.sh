@@ -147,10 +147,11 @@ template = os.path.join(ROOT, "prometheus/alertmanager/alertmanager.yml")
 tokens = ("__SMTP_HOST__", "__SMTP_PORT__", "__SMTP_FROM__", "__SMTP_USER__",
           "__SMTP_PASS__", "__ALERT_EMAIL_PAGE__", "__ALERT_EMAIL_WARN__",
           "__SLACK_WEBHOOK_URL_PAGE__", "__SLACK_WEBHOOK_URL_WARN__")
-for label, webhooks, expect_slack in (
-    ("quote escaping", {"SLACK_WEBHOOK_URL_PAGE": "https://hooks.example/x?a=1&b=2",
-                        "SLACK_WEBHOOK_URL_WARN": "https://hooks.example/y?c=3&d=4"}, True),
-    ("unset webhooks", {}, False),
+for label, webhooks, expect_slack, smtp_host in (
+    ("quote escaping",
+     {"SLACK_WEBHOOK_URL_PAGE": "https://hooks.example/x?a=1&b=2",
+      "SLACK_WEBHOOK_URL_WARN": "https://hooks.example/y?c=3&d=4"}, True, "smtp.example.com"),
+    ("unset webhooks", {}, False, None),
 ):
     with tempfile.NamedTemporaryFile(suffix=".yml", delete=False) as tmp:
         out = tmp.name
@@ -158,6 +159,8 @@ for label, webhooks, expect_slack in (
            if not k.startswith(("SLACK_WEBHOOK_URL_", "SMTP_", "ALERT_EMAIL_"))}
     env.update({"ALERTMANAGER_TEMPLATE": template, "ALERTMANAGER_RENDER_OUT": out,
                 "RENDER_ONLY": "1", "SMTP_PASS": "p@ss'word&|\\x", **webhooks})
+    if smtp_host:
+        env["SMTP_HOST"] = smtp_host
     try:
         proc = subprocess.run(["sh", render_sh], env=env, capture_output=True, text=True)
         if proc.returncode != 0:
@@ -181,6 +184,12 @@ for label, webhooks, expect_slack in (
             problem(f"render.sh dropped slack_configs ({label})")
         elif not expect_slack and any("slack_configs" in r for r in cfg["receivers"]):
             problem(f"render.sh kept slack_configs with webhooks unset ({label})")
+        elif not smtp_host and any("email_configs" in r for r in cfg["receivers"]):
+            problem(f"render.sh kept email_configs with SMTP_HOST unset ({label})")
+        elif smtp_host and not all(
+                any("email_configs" in r for r in cfg["receivers"] if r["name"] == n)
+                for n in ("oncall-critical", "warnings")):
+            problem(f"render.sh dropped email_configs ({label})")
         else:
             ok(f"alertmanager render ({label})")
     finally:

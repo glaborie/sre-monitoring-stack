@@ -69,12 +69,14 @@ receivers:
         title: '{{ template "sre.title" . }}'
         text: '{{ template "sre.text" . }}'
     # END_SLACK_PAGE
+    # BEGIN_EMAIL_PAGE
     email_configs:
       - to: '__ALERT_EMAIL_PAGE__'
         send_resolved: true
         headers:
           Subject: '{{ template "sre.email.subject" . }}'
         text: '{{ template "sre.email.text" . }}'
+    # END_EMAIL_PAGE
 
   - name: warnings
     # BEGIN_SLACK_WARN
@@ -84,12 +86,14 @@ receivers:
         title: '{{ template "sre.title" . }}'
         text: '{{ template "sre.text" . }}'
     # END_SLACK_WARN
+    # BEGIN_EMAIL_WARN
     email_configs:
       - to: '__ALERT_EMAIL_WARN__'
         send_resolved: true
         headers:
           Subject: '{{ template "sre.email.subject" . }}'
         text: '{{ template "sre.email.text" . }}'
+    # END_EMAIL_WARN
 
   # Drop target for informational alerts (still visible in the AM UI).
   - name: "null"

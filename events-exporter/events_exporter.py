@@ -84,7 +84,9 @@ def docker_request(method, path):
 def snapshot_container_health():
     """Seed the gauge with the current state so alerts work right after start."""
     try:
-        resp = docker_request("GET", "/containers/json?all=1")
+        # Running containers only: exited containers keep their last Health
+        # status in Docker inspect and would otherwise stay "unhealthy" forever.
+        resp = docker_request("GET", "/containers/json")
         containers = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:  # noqa: BLE001
         LOG.error("initial container list failed: %s", exc)
@@ -155,7 +157,7 @@ def handle_event(ev):
             HEALTH_LAST_CHANGE[container] = ts
         LOG.info("%s health -> %s", container, state)
 
-    if action == "destroy":
+    if action in ("destroy", "die", "stop", "kill", "oom"):
         with LOCK:
             HEALTH_STATE.pop(container, None)
             HEALTH_LAST_CHANGE.pop(container, None)
