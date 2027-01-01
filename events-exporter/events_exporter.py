@@ -7,7 +7,7 @@ Turns the Docker event stream into two useful things:
   1. Prometheus metrics  -> container health transitions are ALERTABLE
      - container_health_state{container,state}   1=healthy 0.5=starting 0=unhealthy
      - container_health_last_change_seconds{container}
-     - docker_events_total{event_type,action}
+     - docker_events_total{event_type,action,container}
   2. Loki log lines      -> events are SEARCHABLE next to container logs
 
 Rationale: `docker inspect` state lives outside Prometheus; a container that
@@ -50,7 +50,7 @@ STATE_VALUE = {
 }
 
 LOCK = threading.Lock()
-EVENT_COUNTERS = {}          # (event_type, action) -> count
+EVENT_COUNTERS = {}          # (event_type, action, container) -> count
 HEALTH_STATE = {}            # container -> state string
 HEALTH_LAST_CHANGE = {}      # container -> epoch seconds
 LAST_EVENT_TS = 0.0
@@ -137,7 +137,7 @@ def handle_event(ev):
 
     with LOCK:
         LAST_EVENT_TS = ts
-        EVENT_COUNTERS[(event_type, action)] = EVENT_COUNTERS.get((event_type, action), 0) + 1
+        EVENT_COUNTERS[(event_type, action, container)] = EVENT_COUNTERS.get((event_type, action, container), 0) + 1
 
     # health_status events carry the state in the action: "health_status: healthy"
     if action.startswith("health_status"):
@@ -148,6 +148,11 @@ def handle_event(ev):
             HEALTH_STATE[container] = state
             HEALTH_LAST_CHANGE[container] = ts
         LOG.info("%s health -> %s", container, state)
+
+    if action == "destroy":
+        with LOCK:
+            HEALTH_STATE.pop(container, None)
+            HEALTH_LAST_CHANGE.pop(container, None)
 
     if action in ("die", "oom", "kill"):
         LOG.warning("container %s action=%s exitCode=%s", container, action, exit_code)
@@ -230,13 +235,13 @@ class MetricsHandler(http.server.BaseHTTPRequestHandler):
 
 def render_metrics():
     out = []
-    out.append("# HELP docker_events_total Docker events observed by type and action.")
+    out.append("# HELP docker_events_total Docker events observed by type, action and container.")
     out.append("# TYPE docker_events_total counter")
     with LOCK:
-        for (etype, action), count in sorted(EVENT_COUNTERS.items()):
+        for (etype, action, container), count in sorted(EVENT_COUNTERS.items()):
             out.append(
-                'docker_events_total{event_type="%s",action="%s"} %d'
-                % (escape_label(etype), escape_label(action), count)
+                'docker_events_total{event_type="%s",action="%s",container="%s"} %d'
+                % (escape_label(etype), escape_label(action), escape_label(container), count)
             )
         out.append("# HELP container_health_state Docker health state: 1=healthy 0.5=starting 0=unhealthy.")
         out.append("# TYPE container_health_state gauge")
