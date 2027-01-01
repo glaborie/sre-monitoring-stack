@@ -31,12 +31,24 @@ else
   DROP_SLACK_WARN='/^ *# BEGIN_SLACK_WARN$/,/^ *# END_SLACK_WARN$/d'
 fi
 
+# Drop email blocks when SMTP is unconfigured; otherwise every notification
+# retries against an unreachable relay and spams delivery errors.
+if [ -n "$SMTP_HOST" ]; then
+  DROP_EMAIL_PAGE='/^ *# BEGIN_EMAIL_PAGE$/d; /^ *# END_EMAIL_PAGE$/d'
+  DROP_EMAIL_WARN='/^ *# BEGIN_EMAIL_WARN$/d; /^ *# END_EMAIL_WARN$/d'
+else
+  DROP_EMAIL_PAGE='/^ *# BEGIN_EMAIL_PAGE$/,/^ *# END_EMAIL_PAGE$/d'
+  DROP_EMAIL_WARN='/^ *# BEGIN_EMAIL_WARN$/,/^ *# END_EMAIL_WARN$/d'
+fi
+
 TEMPLATE="${ALERTMANAGER_TEMPLATE:-/etc/alertmanager/alertmanager.yml}"
 OUT="${ALERTMANAGER_RENDER_OUT:-/tmp/alertmanager.yml}"
 
 sed \
   -e "$DROP_SLACK_PAGE" \
   -e "$DROP_SLACK_WARN" \
+  -e "$DROP_EMAIL_PAGE" \
+  -e "$DROP_EMAIL_WARN" \
   -e "s|__SLACK_WEBHOOK_URL_PAGE__|${SLACK_WEBHOOK_URL_PAGE}|g" \
   -e "s|__SLACK_WEBHOOK_URL_WARN__|${SLACK_WEBHOOK_URL_WARN}|g" \
   -e "s|__SMTP_HOST__|${SMTP_HOST}|g" \
