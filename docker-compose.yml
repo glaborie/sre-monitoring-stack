@@ -259,7 +259,7 @@ services:
   #   docker compose cp arcane:/app/data/initial-admin-password .
   arcane:
     image: ghcr.io/getarcaneapp/manager:v3.1.1
-    container_name: arcane
+    container_name: arcane-sre
     restart: unless-stopped
     environment:
       ARCANE_APP_URL: ${ARCANE_APP_URL:-http://localhost:3552}

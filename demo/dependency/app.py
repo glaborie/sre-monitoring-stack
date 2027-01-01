@@ -74,7 +74,7 @@ app = Flask(__name__)
 
 def blip_loop():
     while True:
-        time.sleep(BLIP_PERIOD_S)
+        time.sleep(max(0.0, BLIP_PERIOD_S - BLIP_DURATION_S))
         with STATE_LOCK:
             STATE["active"] = True
         BLIP_ACTIVE.set(1)

@@ -55,6 +55,7 @@ EVENT_COUNTERS = {}          # (event_type, action, container) -> count
 HEALTH_STATE = {}            # container -> state string
 HEALTH_LAST_CHANGE = {}      # container -> epoch seconds
 LAST_EVENT_TS = 0.0
+EVENT_STREAM_CONNECTED = False
 START_TS = time.time()
 
 LOKI_QUEUE: "queue.Queue[tuple]" = queue.Queue(maxsize=2000)
@@ -108,10 +109,14 @@ def event_loop():
     global LAST_EVENT_TS
     filters = urllib.parse.urlencode({"filters": json.dumps({"type": ["container"]})})
     while True:
+        with LOCK:
+            EVENT_STREAM_CONNECTED = False
         try:
             resp = docker_request("GET", f"/events?{filters}")
             if resp.status != 200:
                 raise RuntimeError(f"/events returned {resp.status}")
+            with LOCK:
+                EVENT_STREAM_CONNECTED = True
             for raw_line in resp:
                 line = raw_line.strip()
                 if not line:
@@ -259,6 +264,9 @@ def render_metrics():
         out.append("# TYPE events_exporter_last_event_age_seconds gauge")
         age = (time.time() - LAST_EVENT_TS) if LAST_EVENT_TS else (time.time() - START_TS)
         out.append("events_exporter_last_event_age_seconds %.1f" % age)
+        out.append("# HELP events_exporter_event_stream_connected 1 while reading the Docker event stream, 0 while reconnecting.")
+        out.append("# TYPE events_exporter_event_stream_connected gauge")
+        out.append("events_exporter_event_stream_connected %d" % (1 if EVENT_STREAM_CONNECTED else 0))
         out.append("# HELP events_exporter_up Exporter alive.")
         out.append("# TYPE events_exporter_up gauge")
         out.append("events_exporter_up 1")
